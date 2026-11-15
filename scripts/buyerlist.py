@@ -103,6 +103,8 @@ WHAT I NEED
 - Judge each company from its own website and what you found: fit, maybe or no, with a reason that names a
   fact ("hiring for X", "posts about Y", "already has an in-house team", "too small to pay"), never a feeling.
 - For each one, who at that company would buy this: the role or job title.
+- Open each company's own pages and read them. Never judge from a search-result snippet or a page title
+  alone; if that is all you could see, mark it "maybe" and say so in the reason.
 - Never pad the list. If you cannot verify something, say so in the reason. A site you could not read is
   "maybe", never "no". If the market has fewer than {min} companies, stop and say why.
 
@@ -170,14 +172,25 @@ def load_companies(path, minimum=LIST_MIN):
     return out
 
 
+SHORTCUT_WORDS = ("snippet", "search result", "title only", "only a title", "from search")
+
+
+def _homepage_only(r):
+    ev = r["evidence_url"].strip().lower().rstrip("/")
+    return bool(ev) and _domain(ev) == _domain(r["website"]) and "/" not in re.sub(r"^[a-z]+://", "", ev)
+
+
 def list_metrics(rows):
     c = Counter(r["fit"] for r in rows)
     keep = [r for r in rows if r["fit"] in ("fit", "maybe")]
+    fits = [r for r in rows if r["fit"] == "fit"]
     return {"companies": len(rows), "fit": c["fit"], "maybe": c["maybe"], "no": c["no"],
             "source_types": len({r["source"].split(":")[0].strip().lower() for r in rows}),
             "industries": len({r["industry"].lower() for r in rows}),
             "size_unknown_pct": round(100 * sum(r["size_band"] == "unknown" for r in rows) / len(rows)),
-            "contact_role_pct": round(100 * sum(bool(r["contact_role"]) for r in keep) / max(1, len(keep)))}
+            "contact_role_pct": round(100 * sum(bool(r["contact_role"]) for r in keep) / max(1, len(keep))),
+            "homepage_evidence_pct": round(100 * sum(_homepage_only(r) for r in fits) / max(1, len(fits))),
+            "shortcut_rows": sum(any(w in r["fit_reason"].lower() for w in SHORTCUT_WORDS) for r in keep)}
 
 
 def check_md(rows):
@@ -191,6 +204,10 @@ def check_md(rows):
         flags.append("only %d kinds of source (the brief asks for 4+)" % m["source_types"])
     if m["size_unknown_pct"] > 30:
         flags.append("size unknown for %d%% of companies" % m["size_unknown_pct"])
+    if m["homepage_evidence_pct"] > 30:
+        flags.append("%d%% of fits use the homepage as evidence, not the page that shows the fit" % m["homepage_evidence_pct"])
+    if m["shortcut_rows"]:
+        flags.append("%d fits or maybes say they rest on a search snippet or page title; re-check or mark maybe" % m["shortcut_rows"])
     if m["contact_role_pct"] < 80:
         flags.append("buyer role missing on %d%% of fits" % (100 - m["contact_role_pct"]))
     return ("## Long list: %d companies, %d fit, %d maybe, %d no\n\n%s\n\nSources: %s%s" % (
@@ -398,7 +415,7 @@ def main(argv=None):
                 print("spot check: %d of %d confirmed" % (sum(s["ok"] == "yes" for s in rec["spotcheck"]), len(rec["spotcheck"])))
         elif a.cmd == "stage":
             stage(d, a.name)
-            print("noted %s" % a.name)
+            rec = run_record(d); st = rec["stages"]; print("noted %s (%d min since start)" % (a.name, (max(st.values()) - min(st.values())) // 60))
         elif a.cmd == "rate":
             rate(d, a.score, a.note)
             print("rated %d" % a.score)

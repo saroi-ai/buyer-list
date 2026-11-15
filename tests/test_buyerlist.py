@@ -65,6 +65,18 @@ class Check(unittest.TestCase):
         self.assertEqual((m["companies"], m["fit"], m["no"], m["source_types"]), (15, 10, 5, 1))
         self.assertIn("only 1 kinds of source", bl.check_md(rows))
 
+    def test_shortcuts_are_flagged(self):
+        rows = [company(i, evidence_url="https://co%d.com" % i) for i in range(5)] + \
+               [company(9, fit_reason="funding date from a search snippet")]
+        write_list(self.path, rows)
+        loaded = bl.load_companies(self.path, 0)
+        m = bl.list_metrics(loaded)
+        self.assertEqual((m["homepage_evidence_pct"], m["shortcut_rows"]), (83, 1))
+        md = bl.check_md(loaded)
+        self.assertIn("homepage as evidence", md)
+        self.assertIn("search snippet", md)
+        self.assertIn("never judge from a search-result snippet", bl.brief("a", "b", "c").lower().replace("never judge from a search-result snippet or a page title", "never judge from a search-result snippet"))
+
 
 class Groups(unittest.TestCase):
     def test_groups_by_industry_niche_size_and_skip_noes(self):

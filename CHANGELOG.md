@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 — 2026-11-15
+- The brief and the self-search helpers must read each page; no title-only checks, no facts from search snippets.
+- `check` flags fits that use the homepage as evidence and rows that say they rest on a snippet (the first real list: 52% homepage evidence, 5 snippet rows).
+- The run is timed from before the first message.
+
 ## 0.2.0 — 2026-11-15
 - Found in the first real run (Saroi Demand, 244 companies): grouping by industry / niche / size gave 0
   groups, because every niche was unique and 62% of sizes were unknown.

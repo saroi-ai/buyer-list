@@ -29,6 +29,9 @@ end it with one small question, and show the work as you go.
 
 ## Step 0: welcome and questions
 
+Before your first message, run `LIST stage --name start` so the run record times the whole run, not just
+the slow part.
+
 If `$ARGUMENTS` is empty, open with this, in your own words, short:
 
 > Give me an idea, or a product or service you have or are thinking of launching. I'll find who could buy
@@ -43,10 +46,6 @@ Then ask, as a numbered list, only what you can't find yourself:
 4. Any real customers, close calls or lost deals? (names help the search find more like them)
 
 ## Step 1: first look (about 5 minutes, before anything slow)
-
-```bash
-LIST stage --name start
-```
 
 Read their site if they gave one. With web search, find 3 to 5 rivals and open their pricing pages, and 3
 to 5 places buyers talk about this problem. Show the founder, in under 10 lines:
@@ -72,8 +71,12 @@ Show the brief. While they wait, offer to explain the groups you expect from the
 what to look for.
 
 If the founder would rather not use deep research, do the search yourself with web search: send batches of
-about 25 companies to sub-agents (Agent tool) to find and judge, then merge into the same CSV. Run `brief`
-with `--mode self_search` so the run record shows which way the list was made.
+about 25 companies to sub-agents (Agent tool) to find and judge, each on a different kind of source, then
+merge into the same CSV. Give every sub-agent the brief plus these rules, word for word: open each company's
+own pages and read them (no bulk title or description pulls); never take a fact from a search-result snippet;
+`evidence_url` is the page that shows the fit, not the homepage, unless the homepage itself shows it; a page
+you could not read makes the row "maybe" with that reason. Run `brief` with `--mode self_search` so the run
+record shows which way the list was made.
 
 ## Step 3: check what came back
 
