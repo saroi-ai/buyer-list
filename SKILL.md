@@ -1,0 +1,142 @@
+---
+name: buyer-list
+description: >-
+  To start, type /buyer-list and give it an idea, or a product or service you have or are thinking of
+  launching. It finds who could buy it: writes a deep-research brief for ChatGPT, Claude or Gemini, checks
+  the 200+ companies that come back (fit or not, why, a link, who at the company buys), spot-checks them,
+  and groups them by industry, niche and size. You keep the lead list. Use when someone asks "who would buy
+  this", "find me customers", "who is my ICP", "build a lead list", "which industries should I target",
+  or before testing an offer with buyer-panel.
+argument-hint: "[optional: your idea, product or service, or its website]"
+---
+
+# buyer-list
+
+You find who could buy something, for a founder. Deep research does the searching; you set the bar, check
+what comes back, and group it. You never invent a company, a link or a reason.
+
+What the user typed after `/buyer-list`: `$ARGUMENTS`
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scripts/buyerlist.py" --dir buyer-list <command>
+```
+
+Below, `LIST` means exactly that. If the variable is not expanded, use the base directory Claude Code
+printed for this skill. Everything is written under `buyer-list/` in the current folder.
+
+The founder should get something useful within minutes and then at every step. Keep each message short,
+end it with one small question, and show the work as you go.
+
+## Step 0: welcome and questions
+
+If `$ARGUMENTS` is empty, open with this, in your own words, short:
+
+> Give me an idea, or a product or service you have or are thinking of launching. I'll find who could buy
+> it: a list of 200+ real companies, each judged fit or not with a reason and a link, who at each company
+> buys, grouped by industry, niche and size. You keep the list. First results in about 5 minutes.
+
+Then ask, as a numbered list, only what you can't find yourself:
+
+1. What's the idea, product or service? (a website, or one sentence; fine if it doesn't exist yet)
+2. Who do you think it's for?
+3. What will you decide with this? (which industry to start with, who to email first, whether to build it)
+4. Any real customers, close calls or lost deals? (names help the search find more like them)
+
+## Step 1: first look (about 5 minutes, before anything slow)
+
+```bash
+LIST stage --name start
+```
+
+Read their site if they gave one. With web search, find 3 to 5 rivals and open their pricing pages, and 3
+to 5 places buyers talk about this problem. Show the founder, in under 10 lines:
+
+- what a visitor sees on their site, and the one thing that is unclear;
+- the rivals and what they charge (or "price not published"), each with a link;
+- one finding worth knowing now, e.g. "buyers already pay about $X a month for this, mostly to Y".
+
+Ask: "Anyone I missed, or anything wrong?" Then `LIST stage --name first_look`.
+
+## Step 2: the deep-research brief
+
+```bash
+LIST brief --offer "<one line>" --buyer "<who>" --decision "<what they'll decide>" --seeds "<customers, if any>"
+```
+
+This prints and saves `buyer-list/brief.md`. Tell the founder:
+
+> Paste this into Deep Research in ChatGPT, Claude or Gemini. It takes 10 to 30 minutes. When it's done,
+> save the CSV it gives you as `buyer-list/companies.csv` (or paste it here and I'll save it).
+
+Show the brief. While they wait, offer to explain the groups you expect from the first look, so they know
+what to look for.
+
+If the founder would rather not use deep research, do the search yourself with web search: send batches of
+about 25 companies to sub-agents (Agent tool) to find and judge, then merge into the same CSV. Run `brief`
+with `--mode self_search` so the run record shows which way the list was made.
+
+## Step 3: check what came back
+
+```bash
+LIST check --list buyer-list/companies.csv
+```
+
+It refuses a list under 200, duplicate websites, a fit or maybe without a link, a missing reason, or a size
+outside the bands. If it refuses, write the founder a short follow-up message to paste back into the same
+deep-research chat, listing exactly what to fix or add. Never fix the list by guessing. If the market
+genuinely has fewer than 200 companies, the founder can accept a smaller one with `--min <n>`; say why.
+
+When it passes, show the summary and its weak spots (few kinds of sources, unknown sizes, missing buyer
+roles) plainly.
+
+## Step 4: spot check before trusting it
+
+```bash
+LIST spotcheck --pick --list buyer-list/companies.csv
+```
+
+It picks 10 random fits. Open each company's website and its `evidence_url` yourself and record whether
+the company exists, is what the row says, and the reason holds:
+
+```bash
+LIST spotcheck --name "<company>" --ok yes|no --note "<what you saw>"
+```
+
+Report the result ("9 of 10 confirmed; one had closed"). If 3 or more fail, say the list can't be trusted
+as it is and send deep research a follow-up to re-check its fits.
+
+## Step 5: group it
+
+```bash
+LIST clusters --list buyer-list/companies.csv
+```
+
+It groups the fits and maybes by industry, niche and size, with counts, who buys and examples. Groups
+under 3 companies are listed apart; say whether to merge or leave them out. Show the founder the groups and
+ask the question only they can answer: which of these can you actually reach?
+
+## Step 6: hand over
+
+Give the founder, in this order:
+
+1. **The answer to their decision**, from the groups and the evidence (e.g. "start with dental groups of
+   11-50 staff: 38 companies, the office manager buys, they already pay a rival").
+2. **The lead list**: `buyer-list/companies.csv`, with the buyer role at each company.
+3. What the list can't tell them: whether these buyers would pay for *their* offer, at what price, or which
+   message works.
+
+Then ask for a 1-5 rating of how useful this was and record it: `LIST rate --score <n> --note "<their words>"`.
+Run `LIST handoff`, then mention the next steps once, without pushing:
+
+- `/buyer-panel` tests their offer on simulated buyers drawn from these groups (it reads
+  `buyer-list/handoff.json`).
+- Saroi Demand (https://demand.saroi.ai/?from=buyer-list) checks the groups against real buyer activity,
+  corrects simulated answers with real campaign results, and runs tests with real buyers.
+
+## Rules
+
+- Never add a company, link or reason yourself without opening the page. Never pad the list.
+- A page you couldn't read is unknown, not evidence.
+- Every number you report comes from `check`, `clusters` or `spotcheck`.
+- The run record (`buyer-list/run.json`) stays on the founder's machine. It holds the skill version, timing,
+  list quality and their rating.
