@@ -72,8 +72,26 @@ class Groups(unittest.TestCase):
                [company(20 + i, fit="no") for i in range(5)]
         big, small = bl.clusters(rows)
         self.assertEqual([(g["cluster"], g["companies"], g["contact_role"]) for g in big],
-                         [("Dental / ortho / 2-10", 4, "office manager")])
+                         [("Dental / 2-10", 4, "office manager")])
         self.assertEqual([g["companies"] for g in small], [2])
+
+    def test_unique_niches_and_unknown_sizes_still_group(self):
+        rows = [company(i, niche="niche %d" % i, size="unknown") for i in range(5)] + [company(9, size="2-10")]
+        big, _ = bl.clusters(rows)
+        self.assertEqual([(g["cluster"], g["companies"]) for g in big], [("Dental / mixed", 6)])
+
+    def test_label_writes_segments_and_groups_by_them(self):
+        d = tempfile.mkdtemp()
+        path, lab = os.path.join(d, "c.csv"), os.path.join(d, "s.json")
+        write_list(path, [company(i, industry="Ind %d" % i) for i in range(4)] + [company(9, fit="no")])
+        json.dump({"Co %d" % i: "Local-services AI agents" for i in range(4)}, open(lab, "w"))
+        segs = bl.label(path, lab)
+        self.assertEqual(dict(segs), {"Local-services AI agents": 4})
+        big, _ = bl.clusters(bl.load_companies(path, 0))
+        self.assertEqual(big[0]["segment"], "Local-services AI agents")
+        json.dump({"Co 0": "x"}, open(lab, "w"))
+        with self.assertRaises(bl.ListError):
+            bl.label(path, lab)
 
 
 class RunRecord(unittest.TestCase):
@@ -102,6 +120,7 @@ class RunRecord(unittest.TestCase):
         write_list(path, [company(i) for i in range(15)] + [company(50 + i, fit="maybe") for i in range(5)])
         rows = bl.load_companies(path, 0)
         picked = bl.spotcheck_pick(rows, seed=1)
+        self.assertEqual(picked, bl.spotcheck_pick(rows, seed=1))
         self.assertEqual(len(picked), 10)
         self.assertTrue(all(r["fit"] == "fit" for r in picked))
         self.assertEqual(bl.main(["--dir", d, "clusters", "--list", path]), 0)

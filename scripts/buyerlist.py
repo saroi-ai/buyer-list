@@ -3,6 +3,7 @@
 
     python3 buyerlist.py brief    --offer "..." --buyer "..." --decision "..." [--seeds "a, b"] [--min 200] [--dir buyer-list]
     python3 buyerlist.py check    --list companies.csv [--min 200] [--dir buyer-list]
+    python3 buyerlist.py label    --list companies.csv --labels segments.json [--dir buyer-list]
     python3 buyerlist.py clusters --list companies.csv [--cluster-min 3] [--dir buyer-list]
     python3 buyerlist.py spotcheck --name "Acme Dental" --ok yes|no [--note "..."] [--dir buyer-list]
     python3 buyerlist.py stage    --name first_look [--dir buyer-list]
@@ -29,6 +30,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = "buyer-list"
 COMPANY_FIELDS = ("name", "website", "industry", "niche", "size_band", "size_evidence", "contact_role", "source",
                   "fit", "fit_reason", "evidence_url")
+OPTIONAL_FIELDS = ("segment",)  # the buyer group, added after the list comes back (see `label`)
+SPLIT_SIZE_MAX_UNKNOWN = 0.4    # split a segment by size only when sizes are mostly known
 SIZE_BANDS = ("solo", "2-10", "11-50", "51-200", "201-1000", "1000+", "unknown")
 FITS = ("fit", "maybe", "no")
 LIST_MIN = 200
@@ -106,6 +109,8 @@ WHAT I NEED
 RETURN A CSV with exactly these columns, one company per row, then a short note on what you could not find:
 {columns}
 
+- industry: reuse the same few words across rows (e.g. "Vertical AI agents", "Dev tools", "Fintech"); niche
+  is free text.
 - size_band is one of: {bands}. size_evidence says how you know (team page, LinkedIn count, locations).
 - source is where you found it, as "type: detail", e.g. "Google Maps: dentists Austin".
 - evidence_url is the page that shows the fit (required for fit and maybe).
@@ -138,7 +143,7 @@ def load_companies(path, minimum=LIST_MIN):
         raise ListError("columns missing: %s" % ", ".join(sorted(missing)))
     out, problems, seen = [], [], {}
     for i, raw in enumerate(rows, 2):
-        r = {k: (raw.get(k) or "").strip() for k in COMPANY_FIELDS}
+        r = {k: (raw.get(k) or "").strip() for k in COMPANY_FIELDS + OPTIONAL_FIELDS}
         r["size_band"] = r["size_band"].lower()
         r["fit"] = r["fit"].lower()
         tag = "row %d (%s)" % (i, r["name"] or "?")
@@ -201,26 +206,61 @@ def _table(head, rows):
 
 # ── grouping ────────────────────────────────────────────────────────────────────
 def clusters(rows, minimum=CLUSTER_MIN):
-    groups = {}
-    for r in rows:
-        if r["fit"] != "no":
-            groups.setdefault((r["industry"], r["niche"] or "general", r["size_band"]), []).append(r)
+    """Group fits and maybes by buyer segment (or industry when no segment is set), split by size only where
+    most sizes are known. Free-text niches are shown as examples, never used to split: they are unique per row."""
+    keep = [r for r in rows if r["fit"] != "no"]
+    by_seg = {}
+    for r in keep:
+        by_seg.setdefault(r.get("segment") or r["industry"], []).append(r)
+    groups = []
+    for seg, rs in by_seg.items():
+        unknown = sum(r["size_band"] == "unknown" for r in rs) / len(rs)
+        if unknown <= SPLIT_SIZE_MAX_UNKNOWN:
+            parts = {}
+            for r in rs:
+                parts.setdefault(r["size_band"], []).append(r)
+            groups += [(seg, size, sub) for size, sub in parts.items()]
+        else:
+            groups.append((seg, "mixed", rs))
     out = []
-    for (ind, niche, size), rs in groups.items():
+    for seg, size, rs in groups:
         roles = Counter(r["contact_role"] for r in rs if r["contact_role"])
-        out.append({"cluster": "%s / %s / %s" % (ind, niche, size), "industry": ind, "niche": niche,
-                    "size_band": size, "companies": len(rs), "fit": sum(r["fit"] == "fit" for r in rs),
-                    "maybe": sum(r["fit"] == "maybe" for r in rs),
+        sizes = Counter(r["size_band"] for r in rs)
+        out.append({"cluster": "%s / %s" % (seg, size), "segment": seg, "size_band": size, "companies": len(rs),
+                    "fit": sum(r["fit"] == "fit" for r in rs), "maybe": sum(r["fit"] == "maybe" for r in rs),
+                    "sizes": ", ".join("%s %d" % kv for kv in sizes.most_common()),
                     "contact_role": roles.most_common(1)[0][0] if roles else "",
+                    "niches": [r["niche"] for r in rs[:3] if r["niche"]],
                     "examples": [r["name"] for r in rs[:4]]})
     out.sort(key=lambda g: (-g["fit"], -g["companies"], g["cluster"]))
     return [g for g in out if g["companies"] >= minimum], [g for g in out if g["companies"] < minimum]
 
 
+def label(path, labels_path, out_path=None):
+    """Write each company's buyer segment into the list, from {"Company name": "segment"}."""
+    with open(labels_path, encoding="utf-8") as fh:
+        labels = {k.lower(): v for k, v in json.load(fh).items()}
+    rows = load_companies(path, 0)
+    missing = [r["name"] for r in rows if r["fit"] != "no" and r["name"].lower() not in labels]
+    if missing:
+        raise ListError("%d fits/maybes have no segment: %s" % (len(missing), ", ".join(missing[:15])))
+    for r in rows:
+        r["segment"] = labels.get(r["name"].lower(), "")
+    segs = Counter(r["segment"] for r in rows if r["segment"])
+    if len(segs) > 25:
+        raise ListError("%d segments; merge them to 25 or fewer so groups can form" % len(segs))
+    with open(out_path or path, "w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(COMPANY_FIELDS) + ["segment"])
+        w.writeheader()
+        w.writerows(rows)
+    return segs
+
+
 def clusters_md(big, small, minimum=CLUSTER_MIN):
-    head = ["cluster (industry / niche / size)", "companies", "fit", "maybe", "who buys", "examples"]
+    head = ["group (segment / size)", "companies", "fit", "maybe", "sizes seen", "who buys", "examples"]
     md = "## Groups with %d+ companies: %d\n\n%s" % (minimum, len(big), _table(head, [
-        [g["cluster"], g["companies"], g["fit"], g["maybe"], g["contact_role"], ", ".join(g["examples"])] for g in big]))
+        [g["cluster"], g["companies"], g["fit"], g["maybe"], g["sizes"], g["contact_role"], ", ".join(g["examples"])]
+        for g in big]))
     if small:
         md += "\n\nSmaller groups (merge into a neighbour or leave out, and say which): " + "; ".join(
             "%s (%d)" % (g["cluster"], g["companies"]) for g in small)
@@ -228,8 +268,8 @@ def clusters_md(big, small, minimum=CLUSTER_MIN):
 
 
 # ── spot check, rating, handoff, summary ────────────────────────────────────────
-def spotcheck_pick(rows, n=SPOTCHECK_N, seed=None):
-    fits = [r for r in rows if r["fit"] == "fit"]
+def spotcheck_pick(rows, n=SPOTCHECK_N, seed=7):
+    fits = sorted((r for r in rows if r["fit"] == "fit"), key=lambda r: r["name"].lower())
     return random.Random(seed).sample(fits, min(n, len(fits)))
 
 
@@ -303,6 +343,7 @@ def main(argv=None):
     p.add_argument("--decision", required=True); p.add_argument("--seeds", default=""); p.add_argument("--min", type=int, default=LIST_MIN)
     p.add_argument("--mode", choices=("deep_research", "self_search"), default="deep_research")
     p = sub.add_parser("check"); p.add_argument("--list", required=True); p.add_argument("--min", type=int, default=LIST_MIN)
+    p = sub.add_parser("label"); p.add_argument("--list", required=True); p.add_argument("--labels", required=True)
     p = sub.add_parser("clusters"); p.add_argument("--list", required=True); p.add_argument("--cluster-min", type=int, default=CLUSTER_MIN)
     p = sub.add_parser("spotcheck"); p.add_argument("--name"); p.add_argument("--ok"); p.add_argument("--note", default="")
     p.add_argument("--pick", action="store_true"); p.add_argument("--list")
@@ -328,6 +369,12 @@ def main(argv=None):
             save_record(d, rec)
             _write_text(os.path.join(d, "check.md"), md)
             print(md)
+        elif a.cmd == "label":
+            segs = label(a.list, a.labels)
+            rec = stage(d, "labelled")
+            rec["metrics"]["segments"] = len(segs)
+            save_record(d, rec)
+            print("%d segments: %s" % (len(segs), ", ".join("%s %d" % kv for kv in segs.most_common())))
         elif a.cmd == "clusters":
             rows = load_companies(a.list, 0)
             big, small = clusters(rows, a.cluster_min)
@@ -340,8 +387,12 @@ def main(argv=None):
             print(md)
         elif a.cmd == "spotcheck":
             if a.pick:
-                for r in spotcheck_pick(load_companies(a.list, 0)):
-                    print("%s\t%s\t%s" % (r["name"], r["website"], r["fit_reason"]))
+                picked = spotcheck_pick(load_companies(a.list, 0))
+                rec = run_record(d)
+                rec["spotcheck_picked"] = [r["name"] for r in picked]
+                save_record(d, rec)
+                for r in picked:
+                    print("%s\t%s\t%s" % (r["name"], r["evidence_url"] or r["website"], r["fit_reason"]))
             else:
                 rec = spotcheck(d, a.name, a.ok, a.note)
                 print("spot check: %d of %d confirmed" % (sum(s["ok"] == "yes" for s in rec["spotcheck"]), len(rec["spotcheck"])))

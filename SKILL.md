@@ -105,14 +105,21 @@ LIST spotcheck --name "<company>" --ok yes|no --note "<what you saw>"
 Report the result ("9 of 10 confirmed; one had closed"). If 3 or more fail, say the list can't be trusted
 as it is and send deep research a follow-up to re-check its fits.
 
-## Step 5: group it
+## Step 5: label and group it
+
+Deep research writes a different niche for almost every company, so the list can't be grouped as it comes
+back. Read the fits and maybes and put each in one of **8 to 20 buyer segments**, named by who they are
+(e.g. "AI for local service businesses", "Dev tools and AI infrastructure", "Fractional CMOs and GTM
+agencies"). Write `buyer-list/segments.json` as `{"Company name": "segment"}` for every fit and maybe, then:
 
 ```bash
+LIST label --list buyer-list/companies.csv --labels buyer-list/segments.json
 LIST clusters --list buyer-list/companies.csv
 ```
 
-It groups the fits and maybes by industry, niche and size, with counts, who buys and examples. Groups
-under 3 companies are listed apart; say whether to merge or leave them out. Show the founder the groups and
+It groups by segment, and splits a segment by company size only where most sizes are known, with counts,
+the sizes seen, who buys and examples. Groups under 3 companies are listed apart; say whether to merge or
+leave them out. Show the founder the groups and
 ask the question only they can answer: which of these can you actually reach?
 
 ## Step 6: hand over

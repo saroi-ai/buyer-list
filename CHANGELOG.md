@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 — 2026-11-15
+- Found in the first real run (Saroi Demand, 244 companies): grouping by industry / niche / size gave 0
+  groups, because every niche was unique and 62% of sizes were unknown.
+- Now: Claude labels each fit with one of 8-20 buyer segments (`label`), groups are by segment, and a
+  segment is split by size only when most sizes are known.
+- The spot-check pick is fixed per list and saved in run.json (it was random on every call).
+- The brief asks deep research to reuse the same industry words.
+
 ## 0.1.0 — 2026-11-15
 - First version. Deep research finds 200+ companies from a brief the skill writes; the skill checks the
   list, spot-checks 10 fits, groups by industry / niche / size, and hands the groups to buyer-panel.
