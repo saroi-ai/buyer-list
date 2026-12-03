@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.1 — 2026-12-03
+- Next step points to Saroi Jobs (work email, company check, competitor report) instead of Saroi Demand.
+
 ## 0.4.0 — 2026-12-03
 From a full self-search run (Saroi's competitor report, 223 companies, 10 of 10 spot-checked):
 - Deep research is the clear default. Self-search now states its cost first (about 1M tokens with 8 searchers)

@@ -15,7 +15,8 @@ A Claude Code skill that finds who could buy your idea, product or service.
 - **You keep the lead list** as a CSV.
 
 Then `/buyer-panel` tests your offer on simulated buyers from those groups, and
-[Saroi Demand](https://demand.saroi.ai/?from=buyer-list) checks it against real buyers.
+[Saroi Jobs](https://www.saroi.ai/jobs?from=buyer-list) takes the next step per company: the buyer's work
+email, whether a company is real and growing, or how a rival gets customers.
 
 ## Install
 
