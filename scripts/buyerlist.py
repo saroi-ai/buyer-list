@@ -30,7 +30,21 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = "buyer-list"
 COMPANY_FIELDS = ("name", "website", "industry", "niche", "size_band", "size_evidence", "contact_role", "source",
                   "fit", "fit_reason", "evidence_url")
-OPTIONAL_FIELDS = ("segment",)  # the buyer group, added after the list comes back (see `label`)
+OPTIONAL_FIELDS = ("segment", "evidence_date")  # segment is added after the list comes back (see `label`)
+STALE_MONTHS = 12               # evidence older than this is flagged
+# Kinds of source, so "4+ kinds" counts kinds, not free-text labels. First match wins.
+SOURCE_KINDS = (
+    ("customer page", ("customer", "case study", "case-study", "testimonial", "client stor")),
+    ("review site", ("review", "g2", "capterra", "trustpilot", "trustradius")),
+    ("directory", ("directory", "maps", "association", "marketplace", "clutch", "goodfirms", "yc ", "y combinator",
+                   "accelerator", "portfolio", "member list", "listing")),
+    ("job post", ("job", "careers", "hiring", "greenhouse", "lever", "ashby", "workatastartup")),
+    ("forum or community", ("forum", "reddit", "product hunt", "hacker news", "indie hackers", "community", "thread",
+                            "discussion", "podcast", "comment")),
+    ("funding news", ("funding", "raised", "investor", "series a", "series b", "seed round", "press")),
+    ("tool users", ("uses ", "tech stack", "built with", "integration")),
+    ("own site", ("own site", "homepage", "service page", "comparison", "blog", "company page", "site")),
+)
 SPLIT_SIZE_MAX_UNKNOWN = 0.4    # split a segment by size only when sizes are mostly known
 SIZE_BANDS = ("solo", "2-10", "11-50", "51-200", "201-1000", "1000+", "unknown")
 FITS = ("fit", "maybe", "no")
@@ -113,9 +127,13 @@ RETURN A CSV with exactly these columns, one company per row, then a short note 
 
 - industry: reuse the same few words across rows (e.g. "Vertical AI agents", "Dev tools", "Fintech"); niche
   is free text.
-- size_band is one of: {bands}. size_evidence says how you know (team page, LinkedIn count, locations).
-- source is where you found it, as "type: detail", e.g. "Google Maps: dentists Austin".
+- size_band is one of: {bands}. size_evidence says how you know. Pages that usually state size and need no
+  login: the company's team, about or careers page, its Y Combinator or accelerator page, a job post ("join
+  our 40-person team"), a funding announcement. Try one of these before writing "unknown".
+- source is where you found it, as "kind: detail", with kind one of: customer page, review site, directory,
+  job post, forum or community, funding news, tool users, own site. E.g. "directory: Google Maps dentists Austin".
 - evidence_url is the page that shows the fit (required for fit and maybe).
+- evidence_date is the date on that page as YYYY-MM (posted, updated or last comment), or "undated".
 """
 
 
@@ -123,7 +141,7 @@ def brief(offer, buyer, decision, seeds="", minimum=LIST_MIN):
     seed_txt = ("Companies the founder says are real customers or close to it (find more like these): %s\n" % seeds
                 if seeds.strip() else "")
     return BRIEF.format(offer=offer.strip(), buyer=buyer.strip(), decision=decision.strip(), seeds=seed_txt,
-                        min=minimum, columns=",".join(COMPANY_FIELDS), bands=", ".join(SIZE_BANDS))
+                        min=minimum, columns=",".join(COMPANY_FIELDS + ("evidence_date",)), bands=", ".join(SIZE_BANDS))
 
 
 # ── checking the list that came back ────────────────────────────────────────────
@@ -180,17 +198,40 @@ def _homepage_only(r):
     return bool(ev) and _domain(ev) == _domain(r["website"]) and "/" not in re.sub(r"^[a-z]+://", "", ev)
 
 
-def list_metrics(rows):
+def source_kind(src):
+    s = " " + str(src or "").lower() + " "
+    head = s.split(":")[0]
+    for kind, words in SOURCE_KINDS:
+        if head.strip() == kind or any(w in head for w in words):
+            return kind
+    for kind, words in SOURCE_KINDS:
+        if any(w in s for w in words):
+            return kind
+    return "other"
+
+
+def _months_old(date, today=None):
+    m = re.match(r"^(\d{4})-(\d{1,2})", str(date or "").strip())
+    if not m:
+        return None
+    t = time.localtime(today) if today else time.localtime()
+    return (t.tm_year - int(m.group(1))) * 12 + (t.tm_mon - int(m.group(2)))
+
+
+def list_metrics(rows, today=None):
     c = Counter(r["fit"] for r in rows)
     keep = [r for r in rows if r["fit"] in ("fit", "maybe")]
     fits = [r for r in rows if r["fit"] == "fit"]
     return {"companies": len(rows), "fit": c["fit"], "maybe": c["maybe"], "no": c["no"],
-            "source_types": len({r["source"].split(":")[0].strip().lower() for r in rows}),
+            "source_types": len({source_kind(r["source"]) for r in rows} - {"other"}),
             "industries": len({r["industry"].lower() for r in rows}),
             "size_unknown_pct": round(100 * sum(r["size_band"] == "unknown" for r in rows) / len(rows)),
             "contact_role_pct": round(100 * sum(bool(r["contact_role"]) for r in keep) / max(1, len(keep))),
             "homepage_evidence_pct": round(100 * sum(_homepage_only(r) for r in fits) / max(1, len(fits))),
-            "shortcut_rows": sum(any(w in r["fit_reason"].lower() for w in SHORTCUT_WORDS) for r in keep)}
+            "shortcut_rows": sum(any(w in r["fit_reason"].lower() for w in SHORTCUT_WORDS) for r in keep),
+            "stale_evidence": sum((_months_old(r.get("evidence_date"), today) or 0) > STALE_MONTHS for r in keep),
+            "undated_evidence_pct": round(100 * sum(_months_old(r.get("evidence_date"), today) is None for r in keep)
+                                          / max(1, len(keep)))}
 
 
 def check_md(rows):
@@ -198,16 +239,21 @@ def check_md(rows):
     by = Counter((r["industry"], r["fit"]) for r in rows)
     inds = sorted({r["industry"] for r in rows}, key=lambda x: -sum(by[(x, f)] for f in FITS))
     body = [[ind, by[(ind, "fit")], by[(ind, "maybe")], by[(ind, "no")]] for ind in inds]
-    src = Counter(r["source"].split(":")[0].strip() for r in rows)
+    src = Counter(source_kind(r["source"]) for r in rows)
     flags = []
     if m["source_types"] < 4:
         flags.append("only %d kinds of source (the brief asks for 4+)" % m["source_types"])
     if m["size_unknown_pct"] > 30:
-        flags.append("size unknown for %d%% of companies" % m["size_unknown_pct"])
+        flags.append("size unknown for %d%% of companies, so groups won't split by size (ask deep research to read "
+                     "team, careers, YC or job pages for size)" % m["size_unknown_pct"])
     if m["homepage_evidence_pct"] > 30:
         flags.append("%d%% of fits use the homepage as evidence, not the page that shows the fit" % m["homepage_evidence_pct"])
     if m["shortcut_rows"]:
         flags.append("%d fits or maybes say they rest on a search snippet or page title; re-check or mark maybe" % m["shortcut_rows"])
+    if m["stale_evidence"]:
+        flags.append("%d fits or maybes rest on evidence older than %d months; re-check them" % (m["stale_evidence"], STALE_MONTHS))
+    if m["undated_evidence_pct"] > 50:
+        flags.append("%d%% of fits and maybes have no evidence_date" % m["undated_evidence_pct"])
     if m["contact_role_pct"] < 80:
         flags.append("buyer role missing on %d%% of fits" % (100 - m["contact_role_pct"]))
     return ("## Long list: %d companies, %d fit, %d maybe, %d no\n\n%s\n\nSources: %s%s" % (
@@ -238,7 +284,7 @@ def clusters(rows, minimum=CLUSTER_MIN):
                 parts.setdefault(r["size_band"], []).append(r)
             groups += [(seg, size, sub) for size, sub in parts.items()]
         else:
-            groups.append((seg, "mixed", rs))
+            groups.append((seg, "sizes mostly unknown", rs))
     out = []
     for seg, size, rs in groups:
         roles = Counter(r["contact_role"] for r in rs if r["contact_role"])
@@ -267,7 +313,7 @@ def label(path, labels_path, out_path=None):
     if len(segs) > 25:
         raise ListError("%d segments; merge them to 25 or fewer so groups can form" % len(segs))
     with open(out_path or path, "w", encoding="utf-8", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=list(COMPANY_FIELDS) + ["segment"])
+        w = csv.DictWriter(fh, fieldnames=list(COMPANY_FIELDS) + ["evidence_date", "segment"])
         w.writeheader()
         w.writerows(rows)
     return segs
@@ -285,14 +331,14 @@ def clusters_md(big, small, minimum=CLUSTER_MIN):
 
 
 # ── spot check, rating, handoff, summary ────────────────────────────────────────
-def spotcheck_pick(rows, n=SPOTCHECK_N, seed=7):
+def spotcheck_pick(rows, n=SPOTCHECK_N + 5, seed=7):
     fits = sorted((r for r in rows if r["fit"] == "fit"), key=lambda r: r["name"].lower())
     return random.Random(seed).sample(fits, min(n, len(fits)))
 
 
 def spotcheck(d, name, ok, note=""):
-    if ok not in ("yes", "no"):
-        raise ListError("--ok must be yes or no")
+    if ok not in ("yes", "no", "unknown"):
+        raise ListError("--ok must be yes, no or unknown (could not read the page)")
     rec = run_record(d)
     rec["spotcheck"] = [s for s in rec["spotcheck"] if s["name"] != name] + [{"name": name, "ok": ok, "note": note}]
     save_record(d, rec)
@@ -344,7 +390,15 @@ def summary(dirs):
 
 
 def _pct_ok(sc):
-    return round(100 * sum(s["ok"] == "yes" for s in sc) / len(sc)) if sc else None
+    read = [s for s in sc if s["ok"] != "unknown"]
+    return round(100 * sum(s["ok"] == "yes" for s in read) / len(read)) if read else None
+
+
+def spotcheck_line(sc):
+    read = [s for s in sc if s["ok"] != "unknown"]
+    unk = len(sc) - len(read)
+    return "spot check: %d of %d confirmed%s" % (sum(s["ok"] == "yes" for s in read), len(read),
+                                                  ("; %d could not be read (unknown, not failed)" % unk) if unk else "")
 
 
 def _minutes(stages):
@@ -404,15 +458,15 @@ def main(argv=None):
             print(md)
         elif a.cmd == "spotcheck":
             if a.pick:
-                picked = spotcheck_pick(load_companies(a.list, 0))
+                picked = spotcheck_pick(load_companies(a.list, 0))  # 10 to check + 5 spares for unreadable pages
                 rec = run_record(d)
                 rec["spotcheck_picked"] = [r["name"] for r in picked]
                 save_record(d, rec)
-                for r in picked:
-                    print("%s\t%s\t%s" % (r["name"], r["evidence_url"] or r["website"], r["fit_reason"]))
+                for i, r in enumerate(picked):
+                    print("%s%s\t%s\t%s" % ("spare: " if i >= SPOTCHECK_N else "", r["name"], r["evidence_url"] or r["website"], r["fit_reason"]))
             else:
                 rec = spotcheck(d, a.name, a.ok, a.note)
-                print("spot check: %d of %d confirmed" % (sum(s["ok"] == "yes" for s in rec["spotcheck"]), len(rec["spotcheck"])))
+                print(spotcheck_line(rec["spotcheck"]))
         elif a.cmd == "stage":
             stage(d, a.name)
             rec = run_record(d); st = rec["stages"]; print("noted %s (%d min since start)" % (a.name, (max(st.values()) - min(st.values())) // 60))

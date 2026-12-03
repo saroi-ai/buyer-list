@@ -23,8 +23,8 @@ Then `/buyer-panel` tests your offer on simulated buyers from those groups, and
 npx skills add saroi-ai/buyer-list
 ```
 
-Needs Python 3.9+. Deep research needs a ChatGPT, Claude or Gemini account; without one, the skill searches
-itself (slower, usually fewer companies).
+Needs Python 3.9+. Deep research needs a ChatGPT, Claude or Gemini account. Without one, the skill can search
+itself, but that's heavy (about 1 million tokens for a 200-company list), so it asks you first.
 
 ## Quality across versions
 

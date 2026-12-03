@@ -70,13 +70,21 @@ This prints and saves `buyer-list/brief.md`. Tell the founder:
 Show the brief. While they wait, offer to explain the groups you expect from the first look, so they know
 what to look for.
 
-If the founder would rather not use deep research, do the search yourself with web search: send batches of
-about 25 companies to sub-agents (Agent tool) to find and judge, each on a different kind of source, then
-merge into the same CSV. Give every sub-agent the brief plus these rules, word for word: open each company's
+Deep research is the default: it runs on the founder's ChatGPT, Claude or Gemini account and costs their
+Claude Code session almost nothing.
+
+Only if the founder has no deep-research access, offer to search yourself, and say the cost first, in these
+words or close: "I can search myself instead. It's heavy: about 1 million tokens with 8 searchers, enough to
+use up a Pro plan's limit for a while. With a Max plan it's fine. Or I can run 4 searchers for about half
+that and a list of about 100." Go ahead only on their yes, with the number of searchers they chose. Then send
+batches of about 25 companies to sub-agents (Agent tool) to find and judge, each on a different kind of
+source, then merge into the same CSV, removing duplicate websites (keep the row with the strongest verdict). Give every sub-agent the brief plus these rules, word for word: open each company's
 own pages and read them (no bulk title or description pulls); never take a fact from a search-result snippet;
 `evidence_url` is the page that shows the fit, not the homepage, unless the homepage itself shows it; a page
-you could not read makes the row "maybe" with that reason. Run `brief` with `--mode self_search` so the run
-record shows which way the list was made.
+you could not read makes the row "maybe" with that reason; `source` starts with one of the kinds the brief
+lists; `evidence_date` is the date on the evidence page (YYYY-MM) or "undated"; for size, read the team,
+careers, YC or job page before writing "unknown". Run `brief` with `--mode self_search` so the run record
+shows which way the list was made. With fewer searchers, pass `check --min` with the smaller number and say why.
 
 ## Step 3: check what came back
 
@@ -89,8 +97,9 @@ outside the bands. If it refuses, write the founder a short follow-up message to
 deep-research chat, listing exactly what to fix or add. Never fix the list by guessing. If the market
 genuinely has fewer than 200 companies, the founder can accept a smaller one with `--min <n>`; say why.
 
-When it passes, show the summary and its weak spots (few kinds of sources, unknown sizes, missing buyer
-roles) plainly.
+When it passes, show the summary and its weak spots (few kinds of sources, unknown sizes, stale or undated
+evidence, missing buyer roles) plainly. Stale evidence (over 12 months) is worth one follow-up to deep
+research asking it to re-check those rows.
 
 ## Step 4: spot check before trusting it
 
@@ -98,14 +107,17 @@ roles) plainly.
 LIST spotcheck --pick --list buyer-list/companies.csv
 ```
 
-It picks 10 random fits. Open each company's website and its `evidence_url` yourself and record whether
-the company exists, is what the row says, and the reason holds:
+It picks 10 random fits plus 5 spares. Open each company's website and its `evidence_url` yourself and
+record whether the company exists, is what the row says, and the reason holds:
 
 ```bash
-LIST spotcheck --name "<company>" --ok yes|no --note "<what you saw>"
+LIST spotcheck --name "<company>" --ok yes|no|unknown --note "<what you saw>"
 ```
 
-Report the result ("9 of 10 confirmed; one had closed"). If 3 or more fail, say the list can't be trusted
+Some pages only load in a real browser (Product Hunt, Ashby and other job boards, sites behind Cloudflare).
+If you can't read a page, record `unknown`, never `no`: it says nothing about the company. Use a browser tool
+if you have one; otherwise take the next spare so 10 are actually read. Report the result ("9 of 10
+confirmed; one had closed; 2 couldn't be read"). If 3 or more fail, say the list can't be trusted
 as it is and send deep research a follow-up to re-check its fits.
 
 ## Step 5: label and group it

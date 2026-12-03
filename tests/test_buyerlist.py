@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
@@ -78,6 +79,47 @@ class Check(unittest.TestCase):
         self.assertIn("never judge from a search-result snippet", bl.brief("a", "b", "c").lower().replace("never judge from a search-result snippet or a page title", "never judge from a search-result snippet"))
 
 
+class V040(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "companies.csv")
+
+    def test_source_kinds_count_kinds_not_labels(self):
+        for src, kind in [("Clay customer story", "customer page"), ("Case study: Klue", "customer page"),
+                          ("Job post: Ashby", "job post"), ("YC directory", "directory"),
+                          ("Product Hunt discussion", "forum or community"), ("Funding announcement", "funding news"),
+                          ("Own site", "own site"), ("directory: Google Maps dentists", "directory"), ("zzz", "other")]:
+            self.assertEqual(bl.source_kind(src), kind, src)
+        rows = [company(i, source=s) for i, s in enumerate(["Clay customer story", "Unify customer story",
+                                                             "Case study", "Job post: x", "YC directory"])]
+        self.assertEqual(bl.list_metrics(rows)["source_types"], 3)
+
+    def test_stale_and_undated_evidence_flagged(self):
+        now = time.mktime((2026, 12, 3, 0, 0, 0, 0, 0, -1))
+        rows = [company(1, evidence_date="2024-10"), company(2, evidence_date="2026-11"), company(3, evidence_date="undated")]
+        m = bl.list_metrics(rows, today=now)
+        self.assertEqual((m["stale_evidence"], m["undated_evidence_pct"]), (1, 33))
+
+    def test_evidence_date_column_is_optional_and_kept(self):
+        rows = [company(i) for i in range(3)]
+        rows[0]["evidence_date"] = "2026-01"
+        with open(self.path, "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=bl.COMPANY_FIELDS + ("evidence_date",), restval="")
+            w.writeheader(); w.writerows(rows)
+        loaded = bl.load_companies(self.path, 0)
+        self.assertEqual(loaded[0]["evidence_date"], "2026-01")
+        self.assertIn("evidence_date", bl.brief("a", "b", "c"))
+
+    def test_unreadable_spotcheck_is_unknown_not_failed(self):
+        d = tempfile.mkdtemp()
+        bl.spotcheck(d, "A", "yes"); bl.spotcheck(d, "B", "unknown", "needs a browser")
+        rec = bl.run_record(d)
+        self.assertEqual(bl._pct_ok(rec["spotcheck"]), 100)
+        self.assertEqual(bl.spotcheck_line(rec["spotcheck"]), "spot check: 1 of 1 confirmed; 1 could not be read (unknown, not failed)")
+        with self.assertRaises(bl.ListError):
+            bl.spotcheck(d, "C", "maybe")
+
+
 class Groups(unittest.TestCase):
     def test_groups_by_industry_niche_size_and_skip_noes(self):
         rows = [company(i) for i in range(4)] + [company(10 + i, size="51-200") for i in range(2)] + \
@@ -90,7 +132,7 @@ class Groups(unittest.TestCase):
     def test_unique_niches_and_unknown_sizes_still_group(self):
         rows = [company(i, niche="niche %d" % i, size="unknown") for i in range(5)] + [company(9, size="2-10")]
         big, _ = bl.clusters(rows)
-        self.assertEqual([(g["cluster"], g["companies"]) for g in big], [("Dental / mixed", 6)])
+        self.assertEqual([(g["cluster"], g["companies"]) for g in big], [("Dental / sizes mostly unknown", 6)])
 
     def test_label_writes_segments_and_groups_by_them(self):
         d = tempfile.mkdtemp()
@@ -133,7 +175,7 @@ class RunRecord(unittest.TestCase):
         rows = bl.load_companies(path, 0)
         picked = bl.spotcheck_pick(rows, seed=1)
         self.assertEqual(picked, bl.spotcheck_pick(rows, seed=1))
-        self.assertEqual(len(picked), 10)
+        self.assertEqual(len(picked), 15)  # 10 to check + 5 spares
         self.assertTrue(all(r["fit"] == "fit" for r in picked))
         self.assertEqual(bl.main(["--dir", d, "clusters", "--list", path]), 0)
         h = bl.handoff(d)
