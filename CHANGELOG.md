@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.0 — 2026-12-04
+- Several people per company: `decider_role` (who signs), `champion_role` (who feels the problem and pushes for
+  it) and `user_role` (who uses it). Lists that still have `contact_role` load as the decider.
+- A buying `signal` per company ("hiring: Head of Growth job post (2026-10)", or "none seen"), sorted into kinds
+  (funding, hiring, new leader, launch, public post, tool change, ads, review, growth, deadline, news).
+- `current_solution`: what the company uses today for this job.
+- Optional company details: country, founded, stage. No revenue: public pages rarely show it.
+- Size can be an estimate: `size_evidence` starts with "stated:" or "estimate:" and says what it rests on
+  (team page count, open jobs, locations, LinkedIn or Better Business Bureau profile).
+- Claude Code searches by default; a Deep Research brief for ChatGPT, Gemini or Claude.ai is the option.
+- New `enrich` step: for the groups the founder picks, a second look at up to 30 companies for people,
+  signal and what they use today (`enrich --segments`, then `enrich --merge`). The first pass stays wide and fast.
+- `check` reports how many fits name two or more people, have a signal and say what they use today, and flags each
+  when low. Groups show who decides, who pushes for it, signals and what they use today.
+- The hand-over leads with who to contact first: the fits with a recent signal.
+
+## 0.4.2 — 2026-12-03
+- Found in a stranger-style test run before going public.
+- The brief now tells deep research how to return the CSV: as a file, or in parts of 50 with the header repeated, commas quoted, never cut short.
+- SKILL.md has a sample follow-up message for when `check` refuses a list.
+- `label` keeps the original list as `companies.before-label.csv` before writing segments into it.
+- `spotcheck --name` only accepts the companies `--pick` chose; `--pick` without `--list` gives a clear error instead of a traceback.
+- The run record now times the spot check (`stage --name spotchecked`) and the hand-off (`done`).
+- A segment splits by size only when at most 25% of sizes are unknown (was 40%), so "unknown" no longer becomes its own group.
+- `summary` prints whole numbers as whole numbers.
+
 ## 0.4.1 — 2026-12-03
 - Next step points to Saroi Jobs (work email, company check, competitor report) instead of Saroi Demand.
 
@@ -17,11 +43,11 @@ From a full self-search run (Saroi's competitor report, 223 companies, 10 of 10 
 
 ## 0.3.0 — 2026-11-15
 - The brief and the self-search helpers must read each page; no title-only checks, no facts from search snippets.
-- `check` flags fits that use the homepage as evidence and rows that say they rest on a snippet (the first real list: 52% homepage evidence, 5 snippet rows).
+- `check` flags fits that use the homepage as evidence and rows that say they rest on a snippet (found on the first real list).
 - The run is timed from before the first message.
 
 ## 0.2.0 — 2026-11-15
-- Found in the first real run (Saroi Demand, 244 companies): grouping by industry / niche / size gave 0
+- Found in the first real run: grouping by industry / niche / size gave 0
   groups, because every niche was unique and 62% of sizes were unknown.
 - Now: Claude labels each fit with one of 8-20 buyer segments (`label`), groups are by segment, and a
   segment is split by size only when most sizes are known.

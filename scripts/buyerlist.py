@@ -5,13 +5,16 @@
     python3 buyerlist.py check    --list companies.csv [--min 200] [--dir buyer-list]
     python3 buyerlist.py label    --list companies.csv --labels segments.json [--dir buyer-list]
     python3 buyerlist.py clusters --list companies.csv [--cluster-min 3] [--dir buyer-list]
-    python3 buyerlist.py spotcheck --name "Acme Dental" --ok yes|no [--note "..."] [--dir buyer-list]
+    python3 buyerlist.py spotcheck --pick --list companies.csv [--dir buyer-list]   # 10 fits + 5 spares
+    python3 buyerlist.py spotcheck --name "Acme Dental" --ok yes|no|unknown [--note "..."] [--dir buyer-list]
     python3 buyerlist.py stage    --name first_look [--dir buyer-list]
     python3 buyerlist.py rate     --score 1-5 [--note "..."] [--dir buyer-list]
+    python3 buyerlist.py enrich   --list companies.csv --segments "A;B" [--top 30] [--dir buyer-list]
+    python3 buyerlist.py enrich   --list companies.csv --merge filled.csv [--dir buyer-list]
     python3 buyerlist.py handoff  [--dir buyer-list]
     python3 buyerlist.py summary  DIR [DIR ...]          # compare runs, grouped by skill version and mode
 
-Deep research (ChatGPT, Claude, Gemini) does the searching. This script writes the brief it follows, checks
+Claude Code's own sub-agents, or deep research in ChatGPT, Claude or Gemini, do the searching. This script writes the brief they follow, checks
 what comes back, groups the fits, and keeps a local quality record of every run (run.json, never sent
 anywhere) so versions of the skill can be compared.
 """
@@ -28,9 +31,31 @@ from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = "buyer-list"
-COMPANY_FIELDS = ("name", "website", "industry", "niche", "size_band", "size_evidence", "contact_role", "source",
+# Columns every list must have. decider_role may come as contact_role (lists made before 0.5.0).
+COMPANY_FIELDS = ("name", "website", "industry", "niche", "size_band", "size_evidence", "decider_role", "source",
                   "fit", "fit_reason", "evidence_url")
-OPTIONAL_FIELDS = ("segment", "evidence_date")  # segment is added after the list comes back (see `label`)
+# Asked for in the brief. A list without them still loads; `check` says what is missing.
+WANTED_FIELDS = ("champion_role", "user_role", "signal", "current_solution", "evidence_date",
+                 "country", "founded", "stage")
+OPTIONAL_FIELDS = WANTED_FIELDS + ("segment",)  # segment is added after the list comes back (see `label`)
+BRIEF_COLUMNS = ("name", "website", "industry", "niche", "size_band", "size_evidence", "decider_role", "champion_role",
+                 "user_role", "signal", "current_solution", "country", "founded", "stage", "source",
+                 "fit", "fit_reason", "evidence_url", "evidence_date")
+# Kinds of buying signal: something visible now that makes this company likelier to buy soon. First match wins.
+SIGNAL_KINDS = (
+    ("funding", ("funding", "raised", "series", "seed", "investment", "acquired", "acquisition")),
+    ("hiring", ("hiring", "job post", "is recruiting", "open role", "careers")),
+    ("new leader", ("new ceo", "new cmo", "new head", "new vp", "appointed", "joined as", "new leader", "promoted")),
+    ("launch", ("launch", "released", "new product", "rebrand")),
+    ("public post", ("post", "tweet", "thread", "complain", "asked", "linkedin", "reddit", "forum", "podcast")),
+    ("tool change", ("switched", "adopted", "dropped", "migrat", "moved to", "replaced", "started using")),
+    ("ads", (" ads", "ads ", "advertis", "campaign", "sponsor")),
+    ("review", ("review", "g2", "capterra", "trustpilot")),
+    ("growth", ("expan", "new office", "new location", "opened", "headcount", "grew", "growth")),
+    ("deadline", ("deadline", "regulation", "compliance", "renewal", "event", "conference", "audit")),
+    ("news", ("news", "press", "announced", "article")),
+)
+NO_SIGNAL = ("", "none", "none seen", "no signal", "unknown", "n/a", "-")
 STALE_MONTHS = 12               # evidence older than this is flagged
 # Kinds of source, so "4+ kinds" counts kinds, not free-text labels. First match wins.
 SOURCE_KINDS = (
@@ -45,7 +70,7 @@ SOURCE_KINDS = (
     ("tool users", ("uses ", "tech stack", "built with", "integration")),
     ("own site", ("own site", "homepage", "service page", "comparison", "blog", "company page", "site")),
 )
-SPLIT_SIZE_MAX_UNKNOWN = 0.4    # split a segment by size only when sizes are mostly known
+SPLIT_SIZE_MAX_UNKNOWN = 0.25   # split a segment by size only when sizes are mostly known
 SIZE_BANDS = ("solo", "2-10", "11-50", "51-200", "201-1000", "1000+", "unknown")
 FITS = ("fit", "maybe", "no")
 LIST_MIN = 200
@@ -116,7 +141,14 @@ WHAT I NEED
   in forums and groups; companies that use a tool these buyers already pay for.
 - Judge each company from its own website and what you found: fit, maybe or no, with a reason that names a
   fact ("hiring for X", "posts about Y", "already has an in-house team", "too small to pay"), never a feeling.
-- For each one, who at that company would buy this: the role or job title.
+- For each one, the people involved in buying it, as roles or job titles (not personal names). A sale
+  usually takes more than one person: who decides and signs, who feels the problem and would push for it,
+  and who would use it day to day. One person can hold two of these at a small company; say so.
+- For each one, the most recent signal that it may buy soon: new funding, hiring for the role this helps,
+  a new leader, a launch, a public post about the problem, a tool adopted or dropped, ads started, a review
+  of a rival, an expansion, a deadline. Write "none seen" if there is none; never invent one.
+- For each one, what it uses today for this job (a rival's product, an agency, a spreadsheet, a person in
+  house, nothing). Write "unknown" if you could not tell.
 - Open each company's own pages and read them. Never judge from a search-result snippet or a page title
   alone; if that is all you could see, mark it "maybe" and say so in the reason.
 - Never pad the list. If you cannot verify something, say so in the reason. A site you could not read is
@@ -127,13 +159,31 @@ RETURN A CSV with exactly these columns, one company per row, then a short note 
 
 - industry: reuse the same few words across rows (e.g. "Vertical AI agents", "Dev tools", "Fintech"); niche
   is free text.
-- size_band is one of: {bands}. size_evidence says how you know. Pages that usually state size and need no
-  login: the company's team, about or careers page, its Y Combinator or accelerator page, a job post ("join
-  our 40-person team"), a funding announcement. Try one of these before writing "unknown".
+- size_band is one of: {bands}. size_evidence starts with "stated:" when a page gives the number, or
+  "estimate:" when you worked it out, and says from what. Places that state size without a login: the team,
+  about or careers page, a Y Combinator or accelerator page, a job post ("join our 40-person team"), a
+  funding announcement, a LinkedIn company page, a Better Business Bureau or state business registry profile.
+  To estimate, count the people on the team page, the open jobs, the locations or the staff named, e.g.
+  "estimate: 14 people on team page, 3 open roles". Write "unknown" only when there is no clue at all.
 - source is where you found it, as "kind: detail", with kind one of: customer page, review site, directory,
   job post, forum or community, funding news, tool users, own site. E.g. "directory: Google Maps dentists Austin".
+- decider_role: who decides and signs. champion_role: who feels the problem and would push for it.
+  user_role: who uses it day to day (may repeat a role above). Roles, not names. If no page shows the
+  title and you are going by what companies like this usually have, add " (guess)".
+- signal is "kind: what and where (YYYY-MM)", e.g. "hiring: Head of Growth job post (2026-10)", or "none seen".
+  A company's own "X vs Y" or "best tools" marketing pages are not a signal; an undated page is not either.
+- current_solution is what they use now for this job, e.g. "agency: Acme Media", "in house", "spreadsheet",
+  "rival: Ahrefs", or "unknown".
+- country, founded (year) and stage (bootstrapped, seed, series A, later, public, or unknown): fill in what
+  the pages show; leave blank rather than guess.
 - evidence_url is the page that shows the fit (required for fit and maybe).
 - evidence_date is the date on that page as YYYY-MM (posted, updated or last comment), or "undated".
+
+FORMAT
+- Give the CSV as a downloadable file. If you can't attach files, paste it in a code block in parts of 50
+  rows, repeating the header line at the top of each part, until every company is listed.
+- Put any field that contains a comma in double quotes. One row per company website; no blank rows.
+- Never cut the list short to save space. If you stop early, say how many rows are left and continue when asked.
 """
 
 
@@ -141,7 +191,7 @@ def brief(offer, buyer, decision, seeds="", minimum=LIST_MIN):
     seed_txt = ("Companies the founder says are real customers or close to it (find more like these): %s\n" % seeds
                 if seeds.strip() else "")
     return BRIEF.format(offer=offer.strip(), buyer=buyer.strip(), decision=decision.strip(), seeds=seed_txt,
-                        min=minimum, columns=",".join(COMPANY_FIELDS + ("evidence_date",)), bands=", ".join(SIZE_BANDS))
+                        min=minimum, columns=",".join(BRIEF_COLUMNS), bands=", ".join(SIZE_BANDS))
 
 
 # ── checking the list that came back ────────────────────────────────────────────
@@ -158,12 +208,16 @@ def load_companies(path, minimum=LIST_MIN):
         raise ListError("no such file: %s" % path)
     if not rows:
         raise ListError("the list is empty")
-    missing = set(COMPANY_FIELDS) - set(k.strip() for k in rows[0] if k)
+    cols = set(k.strip() for k in rows[0] if k)
+    legacy = "decider_role" not in cols and "contact_role" in cols
+    missing = set(COMPANY_FIELDS) - cols - ({"decider_role"} if legacy else set())
     if missing:
         raise ListError("columns missing: %s" % ", ".join(sorted(missing)))
     out, problems, seen = [], [], {}
     for i, raw in enumerate(rows, 2):
         r = {k: (raw.get(k) or "").strip() for k in COMPANY_FIELDS + OPTIONAL_FIELDS}
+        if not r["decider_role"]:  # lists made before 0.5.0 call it contact_role
+            r["decider_role"] = (raw.get("contact_role") or "").strip()
         r["size_band"] = r["size_band"].lower()
         r["fit"] = r["fit"].lower()
         tag = "row %d (%s)" % (i, r["name"] or "?")
@@ -218,6 +272,60 @@ def _months_old(date, today=None):
     return (t.tm_year - int(m.group(1))) * 12 + (t.tm_mon - int(m.group(2)))
 
 
+def _pct(rows, test):
+    return round(100 * sum(bool(test(r)) for r in rows) / max(1, len(rows)))
+
+
+def roles_of(r):
+    """The distinct buying roles named for one company (decider, champion, user)."""
+    seen = []
+    for f in ("decider_role", "champion_role", "user_role"):
+        v = r.get(f, "").strip()
+        if v and v.lower() not in [s.lower() for s in seen]:
+            seen.append(v)
+    return seen
+
+
+def solution_kind(text):
+    """Short label for what a company uses today: in house, agency, spreadsheet, or the tool's name."""
+    t = str(text or "").strip()
+    low = t.lower()
+    if low in NO_SIGNAL or low.startswith("unknown"):
+        return ""
+    for word, kind in (("in house", "in house"), ("in-house", "in house"), ("agency", "an agency"),
+                       ("spreadsheet", "spreadsheet"), ("nothing", "nothing")):
+        if low.startswith(word):
+            return kind
+    words = re.sub(r"^(rival|tool|uses)\s*:\s*", "", t, flags=re.I).split("(")[0].replace(",", " ").split()
+    name = []
+    for w in words:  # tool names have a capital somewhere (Klue, eAssist, DataForSEO); stop at plain words
+        if any(c.isupper() for c in w) or (name and w in ("and", "&")):
+            name.append(w)
+        else:
+            break
+    while name and name[-1] in ("and", "&"):
+        name.pop()
+    return " ".join(name) or t.split("(")[0].strip()[:30]
+
+
+def has_signal(r):
+    return r.get("signal", "").strip().lower() not in NO_SIGNAL
+
+
+def signal_kind(sig):
+    s = str(sig or "").strip().lower()
+    if s in NO_SIGNAL:
+        return ""
+    head = s.split(":")[0].strip()
+    for kind, words in SIGNAL_KINDS:
+        if head == kind:
+            return kind
+    for kind, words in SIGNAL_KINDS:
+        if any(w in s for w in words):
+            return kind
+    return "other"
+
+
 def list_metrics(rows, today=None):
     c = Counter(r["fit"] for r in rows)
     keep = [r for r in rows if r["fit"] in ("fit", "maybe")]
@@ -226,7 +334,11 @@ def list_metrics(rows, today=None):
             "source_types": len({source_kind(r["source"]) for r in rows} - {"other"}),
             "industries": len({r["industry"].lower() for r in rows}),
             "size_unknown_pct": round(100 * sum(r["size_band"] == "unknown" for r in rows) / len(rows)),
-            "contact_role_pct": round(100 * sum(bool(r["contact_role"]) for r in keep) / max(1, len(keep))),
+            "decider_role_pct": _pct(keep, lambda r: r.get("decider_role")),
+            "two_roles_pct": _pct(keep, lambda r: len(roles_of(r)) >= 2),
+            "signal_pct": _pct(keep, has_signal),
+            "current_solution_pct": _pct(keep, lambda r: solution_kind(r.get("current_solution"))),
+            "details_pct": _pct(keep, lambda r: sum(bool(r.get(f)) for f in ("country", "founded", "stage")) >= 2),
             "homepage_evidence_pct": round(100 * sum(_homepage_only(r) for r in fits) / max(1, len(fits))),
             "shortcut_rows": sum(any(w in r["fit_reason"].lower() for w in SHORTCUT_WORDS) for r in keep),
             "stale_evidence": sum((_months_old(r.get("evidence_date"), today) or 0) > STALE_MONTHS for r in keep),
@@ -254,11 +366,26 @@ def check_md(rows):
         flags.append("%d fits or maybes rest on evidence older than %d months; re-check them" % (m["stale_evidence"], STALE_MONTHS))
     if m["undated_evidence_pct"] > 50:
         flags.append("%d%% of fits and maybes have no evidence_date" % m["undated_evidence_pct"])
-    if m["contact_role_pct"] < 80:
-        flags.append("buyer role missing on %d%% of fits" % (100 - m["contact_role_pct"]))
-    return ("## Long list: %d companies, %d fit, %d maybe, %d no\n\n%s\n\nSources: %s%s" % (
+    if m["decider_role_pct"] < 80:
+        flags.append("who decides is missing on %d%% of fits and maybes" % (100 - m["decider_role_pct"]))
+    if m["two_roles_pct"] < 60:
+        flags.append("only %d%% of fits and maybes name two or more people involved (decider, champion, user); "
+                     "fill these for the groups the founder picks with `enrich`" % m["two_roles_pct"])
+    if m["signal_pct"] < 30:
+        flags.append("only %d%% of fits and maybes have a recent buying signal (funding, hiring, new leaders, "
+                     "public posts); fill these for the groups the founder picks with `enrich`" % m["signal_pct"])
+    if m["current_solution_pct"] < 50:
+        flags.append("what they use today is unknown for %d%% of fits and maybes" % (100 - m["current_solution_pct"]))
+    keep = [r for r in rows if r["fit"] != "no"]
+    sig = Counter(signal_kind(r.get("signal")) for r in keep if has_signal(r))
+    people = ("Fits and maybes: %d%% name who decides, %d%% name two or more people, %d%% have a buying signal, "
+              "%d%% say what they use today." % (m["decider_role_pct"], m["two_roles_pct"], m["signal_pct"],
+                                                  m["current_solution_pct"]))
+    if sig:
+        people += " Signals: " + ", ".join("%s %d" % kv for kv in sig.most_common(6)) + "."
+    return ("## Long list: %d companies, %d fit, %d maybe, %d no\n\n%s\n\nSources: %s\n\n%s%s" % (
         m["companies"], m["fit"], m["maybe"], m["no"], _table(["industry", "fit", "maybe", "no"], body),
-        ", ".join("%s %d" % kv for kv in src.most_common(8)),
+        ", ".join("%s %d" % kv for kv in src.most_common(8)), people,
         ("\n\nWeak spots: " + "; ".join(flags)) if flags else ""))
 
 
@@ -287,16 +414,29 @@ def clusters(rows, minimum=CLUSTER_MIN):
             groups.append((seg, "sizes mostly unknown", rs))
     out = []
     for seg, size, rs in groups:
-        roles = Counter(r["contact_role"] for r in rs if r["contact_role"])
+        top = lambda f: _top(r.get(f, "") for r in rs)
         sizes = Counter(r["size_band"] for r in rs)
+        sigs = Counter(signal_kind(r.get("signal")) for r in rs if has_signal(r))
+        now = Counter(solution_kind(r.get("current_solution")) for r in rs if solution_kind(r.get("current_solution")))
         out.append({"cluster": "%s / %s" % (seg, size), "segment": seg, "size_band": size, "companies": len(rs),
                     "fit": sum(r["fit"] == "fit" for r in rs), "maybe": sum(r["fit"] == "maybe" for r in rs),
                     "sizes": ", ".join("%s %d" % kv for kv in sizes.most_common()),
-                    "contact_role": roles.most_common(1)[0][0] if roles else "",
+                    "decider_role": top("decider_role"), "champion_role": top("champion_role"),
+                    "user_role": top("user_role"),
+                    "contact_role": top("decider_role"),  # kept for readers of handoff.json made before 0.5.0
+                    "with_signal": sum(has_signal(r) for r in rs),
+                    "signals": ", ".join("%s %d" % kv for kv in sigs.most_common(3)),
+                    "signal_examples": ["%s: %s" % (r["name"], r["signal"]) for r in rs if has_signal(r)][:3],
+                    "current_solutions": ["%s %d" % kv for kv in now.most_common(3)],
                     "niches": [r["niche"] for r in rs[:3] if r["niche"]],
                     "examples": [r["name"] for r in rs[:4]]})
     out.sort(key=lambda g: (-g["fit"], -g["companies"], g["cluster"]))
     return [g for g in out if g["companies"] >= minimum], [g for g in out if g["companies"] < minimum]
+
+
+def _top(values):
+    c = Counter(v.strip() for v in values if v and v.strip())
+    return c.most_common(1)[0][0] if c else ""
 
 
 def label(path, labels_path, out_path=None):
@@ -307,22 +447,31 @@ def label(path, labels_path, out_path=None):
     missing = [r["name"] for r in rows if r["fit"] != "no" and r["name"].lower() not in labels]
     if missing:
         raise ListError("%d fits/maybes have no segment: %s" % (len(missing), ", ".join(missing[:15])))
+    if not out_path:  # writing over the list: keep the list as deep research returned it
+        root, ext = os.path.splitext(path)
+        backup = root + ".before-label" + ext
+        if not os.path.exists(backup):
+            with open(path, encoding="utf-8") as src, open(backup, "w", encoding="utf-8") as dst:
+                dst.write(src.read())
     for r in rows:
         r["segment"] = labels.get(r["name"].lower(), "")
     segs = Counter(r["segment"] for r in rows if r["segment"])
     if len(segs) > 25:
         raise ListError("%d segments; merge them to 25 or fewer so groups can form" % len(segs))
     with open(out_path or path, "w", encoding="utf-8", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=list(COMPANY_FIELDS) + ["evidence_date", "segment"])
+        w = csv.DictWriter(fh, fieldnames=list(BRIEF_COLUMNS) + ["segment"])
         w.writeheader()
         w.writerows(rows)
     return segs
 
 
 def clusters_md(big, small, minimum=CLUSTER_MIN):
-    head = ["group (segment / size)", "companies", "fit", "maybe", "sizes seen", "who buys", "examples"]
+    head = ["group (segment / size)", "companies", "fit", "maybe", "sizes seen", "who decides", "who pushes for it",
+            "with a signal", "uses today", "examples"]
     md = "## Groups with %d+ companies: %d\n\n%s" % (minimum, len(big), _table(head, [
-        [g["cluster"], g["companies"], g["fit"], g["maybe"], g["sizes"], g["contact_role"], ", ".join(g["examples"])]
+        [g["cluster"], g["companies"], g["fit"], g["maybe"], g["sizes"], g["decider_role"] or "-",
+         g["champion_role"] or "-", ("%d (%s)" % (g["with_signal"], g["signals"])) if g["with_signal"] else "0",
+         "; ".join(g["current_solutions"]) or "-", ", ".join(g["examples"])]
         for g in big]))
     if small:
         md += "\n\nSmaller groups (merge into a neighbour or leave out, and say which): " + "; ".join(
@@ -340,6 +489,12 @@ def spotcheck(d, name, ok, note=""):
     if ok not in ("yes", "no", "unknown"):
         raise ListError("--ok must be yes, no or unknown (could not read the page)")
     rec = run_record(d)
+    picked = {n.lower(): n for n in rec.get("spotcheck_picked") or []}
+    if not picked:
+        raise ListError("run spotcheck --pick --list <companies.csv> first; only the picked companies count")
+    if name.lower() not in picked:
+        raise ListError("%r was not picked; check one of: %s" % (name, ", ".join(picked.values())))
+    name = picked[name.lower()]
     rec["spotcheck"] = [s for s in rec["spotcheck"] if s["name"] != name] + [{"name": name, "ok": ok, "note": note}]
     save_record(d, rec)
     return rec
@@ -355,16 +510,63 @@ def rate(d, score, note=""):
 
 
 def handoff(d):
-    """What buyer-panel (or Saroi Demand) picks up: the groups, the list path and the run record."""
+    """What buyer-panel picks up: the groups, the list path and the run record."""
     p = os.path.join(d, "clusters.json")
     if not os.path.exists(p):
         raise ListError("run clusters first")
     with open(p, encoding="utf-8") as fh:
         groups = json.load(fh)
     out = {"source": "buyer-list skill", "version": version(), "groups": groups["groups"], "small": groups["small"],
-           "companies_csv": os.path.abspath(groups["list"]), "run": run_record(d)}
+           "companies_csv": os.path.abspath(groups["list"]), "run": stage(d, "done")}
     _write(os.path.join(d, "handoff.json"), out)
     return out
+
+
+ENRICH_FIELDS = ("decider_role", "champion_role", "user_role", "signal", "current_solution", "country", "founded",
+                 "stage", "size_band", "size_evidence")
+ENRICH_TOP = 30
+
+
+def enrich_pick(rows, segments, top=ENRICH_TOP):
+    """The fits (then maybes) in the chosen segments that still lack a second person, a signal or what they use
+    today. These get the slower second look: who is involved, why now, and what they use."""
+    want = {s.strip().lower() for s in segments if s.strip()}
+    seg = lambda r: (r.get("segment") or r["industry"]).lower()
+    unknown = [s for s in want if s not in {seg(r) for r in rows}]
+    if unknown:
+        raise ListError("no such segment: %s. Segments: %s" % (", ".join(unknown), ", ".join(
+            sorted({r.get("segment") or r["industry"] for r in rows if r["fit"] != "no"}))))
+    gaps = lambda r: (len(roles_of(r)) < 2) + (not has_signal(r) and r.get("signal", "").lower() != "none seen") + \
+        (r.get("current_solution", "").strip() == "")
+    pool = [r for r in rows if r["fit"] != "no" and seg(r) in want and gaps(r)]
+    pool.sort(key=lambda r: (r["fit"] != "fit", -gaps(r), r["name"].lower()))
+    return pool[:top]
+
+
+def enrich_merge(path, filled_path):
+    """Write the filled columns from a small CSV (one row per company, matched by website) into the list.
+    Only blank cells and the columns the second look owns are replaced; fit and reasons stay as they were."""
+    rows = load_companies(path, 0)
+    with open(filled_path, encoding="utf-8-sig", newline="") as fh:
+        filled = {_domain(r.get("website")): r for r in csv.DictReader(fh) if r.get("website")}
+    n = 0
+    for r in rows:
+        f = filled.get(_domain(r["website"]))
+        if not f:
+            continue
+        for k in ENRICH_FIELDS:
+            v = (f.get(k) or "").strip()
+            if v and (k not in ("size_band", "size_evidence") or r["size_band"] == "unknown"):
+                r[k] = v.lower() if k == "size_band" else v
+        n += 1
+    bad = [r["name"] for r in rows if r["size_band"] not in SIZE_BANDS]
+    if bad:
+        raise ListError("size_band must be one of %s: %s" % (", ".join(SIZE_BANDS), ", ".join(bad[:10])))
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(BRIEF_COLUMNS) + ["segment"], extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    return n, len(filled) - n
 
 
 def summary(dirs):
@@ -381,7 +583,10 @@ def summary(dirs):
     for (v, mode), rs in sorted(groups.items(), key=lambda kv: str(kv[0])):
         def avg(f):
             xs = [f(r) for r in rs if f(r) is not None]
-            return round(sum(xs) / len(xs), 1) if xs else "-"
+            if not xs:
+                return "-"
+            m = round(sum(xs) / len(xs), 1)
+            return int(m) if m == int(m) else m
         rows.append([v, mode or "-", len(rs), avg(lambda r: r["metrics"].get("companies")),
                      avg(lambda r: r["metrics"].get("source_types")),
                      avg(lambda r: _pct_ok(r["spotcheck"])), avg(lambda r: _minutes(r["stages"])),
@@ -420,6 +625,8 @@ def main(argv=None):
     p.add_argument("--pick", action="store_true"); p.add_argument("--list")
     p = sub.add_parser("stage"); p.add_argument("--name", required=True)
     p = sub.add_parser("rate"); p.add_argument("--score", type=int, required=True); p.add_argument("--note", default="")
+    p = sub.add_parser("enrich"); p.add_argument("--list", required=True); p.add_argument("--segments", default="")
+    p.add_argument("--top", type=int, default=ENRICH_TOP); p.add_argument("--merge")
     sub.add_parser("handoff")
     p = sub.add_parser("summary"); p.add_argument("dirs", nargs="+")
     a = ap.parse_args(argv)
@@ -458,6 +665,8 @@ def main(argv=None):
             print(md)
         elif a.cmd == "spotcheck":
             if a.pick:
+                if not a.list:
+                    raise ListError("--pick needs --list <companies.csv>")
                 picked = spotcheck_pick(load_companies(a.list, 0))  # 10 to check + 5 spares for unreadable pages
                 rec = run_record(d)
                 rec["spotcheck_picked"] = [r["name"] for r in picked]
@@ -465,6 +674,8 @@ def main(argv=None):
                 for i, r in enumerate(picked):
                     print("%s%s\t%s\t%s" % ("spare: " if i >= SPOTCHECK_N else "", r["name"], r["evidence_url"] or r["website"], r["fit_reason"]))
             else:
+                if not a.name or not a.ok:
+                    raise ListError("give --name and --ok (or --pick --list <companies.csv>)")
                 rec = spotcheck(d, a.name, a.ok, a.note)
                 print(spotcheck_line(rec["spotcheck"]))
         elif a.cmd == "stage":
@@ -473,6 +684,25 @@ def main(argv=None):
         elif a.cmd == "rate":
             rate(d, a.score, a.note)
             print("rated %d" % a.score)
+        elif a.cmd == "enrich":
+            if a.merge:
+                n, unmatched = enrich_merge(a.list, a.merge)
+                rec = stage(d, "enriched")
+                rec["metrics"].update({k: v for k, v in list_metrics(load_companies(a.list, 0)).items()
+                                       if k in ("two_roles_pct", "signal_pct", "current_solution_pct")})
+                save_record(d, rec)
+                print("filled %d companies%s" % (n, ("; %d rows matched no website in the list" % unmatched) if unmatched else ""))
+            else:
+                picked = enrich_pick(load_companies(a.list, 0), a.segments.split(";"), a.top)
+                rec = run_record(d)
+                rec["enrich_picked"] = [r["name"] for r in picked]
+                save_record(d, rec)
+                print("name\twebsite\tfit\tsegment\twhat is missing")
+                for r in picked:
+                    miss = [x for x, gap in (("people", len(roles_of(r)) < 2), ("signal", not r.get("signal")),
+                                              ("uses today", not r.get("current_solution"))) if gap]
+                    print("%s\t%s\t%s\t%s\t%s" % (r["name"], r["website"], r["fit"], r.get("segment") or r["industry"],
+                                                ", ".join(miss)))
         elif a.cmd == "handoff":
             handoff(d)
             print("wrote %s" % os.path.join(d, "handoff.json"))
