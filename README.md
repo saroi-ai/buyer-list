@@ -46,12 +46,13 @@ like Crayon or Klue.
 
 ## Next steps on Saroi Jobs
 
-The list gives you companies and roles. [Saroi Jobs](https://www.saroi.ai/jobs?from=buyer-list) does the
-next step for the companies you pick, priced before it runs, with a link on every fact:
+The list tells you which companies to contact and which job titles to look for. When you're ready for the
+next step, [Saroi Jobs](https://www.saroi.ai/jobs?from=buyer-list) can do it for you. You see the price
+before anything runs.
 
-- [Find the buyer's work email](https://www.saroi.ai/jobs/find-work-email?from=buyer-list)
-- [Check a company is real and growing](https://www.saroi.ai/jobs/company-traction?from=buyer-list) before you reach out
-- [See how a rival gets customers](https://www.saroi.ai/jobs/competitor-report?from=buyer-list)
+- [Find the work email of the person to contact](https://www.saroi.ai/jobs/find-work-email?from=buyer-list)
+- [See if a company is real and growing](https://www.saroi.ai/jobs/company-traction?from=buyer-list)
+- [See how a competitor gets customers](https://www.saroi.ai/jobs/competitor-report?from=buyer-list)
 
 ## Install
 
