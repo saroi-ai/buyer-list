@@ -51,7 +51,7 @@ next step, [Saroi Jobs](https://www.saroi.ai/jobs?from=buyer-list) can do it for
 before anything runs.
 
 - [Find the work email of the person to contact](https://www.saroi.ai/jobs/find-work-email?from=buyer-list)
-- [See if a company is real and growing](https://www.saroi.ai/jobs/company-traction?from=buyer-list)
+- [Check a company is real](https://www.saroi.ai/jobs/check-company-real?from=buyer-list)
 - [See how a competitor gets customers](https://www.saroi.ai/jobs/competitor-report?from=buyer-list)
 
 ## Install

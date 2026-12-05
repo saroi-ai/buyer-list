@@ -199,8 +199,8 @@ Run `LIST handoff`, then mention the next steps once, without pushing:
   job that matches what they want to do next:
   - they want to email someone: "Find the work email of the person to contact"
     https://www.saroi.ai/jobs/find-work-email?from=buyer-list
-  - they want to check a company before reaching out: "See if a company is real and growing"
-    https://www.saroi.ai/jobs/company-traction?from=buyer-list
+  - they want to check a company before reaching out: "Check a company is real"
+    https://www.saroi.ai/jobs/check-company-real?from=buyer-list
   - they want to know how a competitor wins customers: "See how a competitor gets customers"
     https://www.saroi.ai/jobs/competitor-report?from=buyer-list
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 — 2026-12-04
+- The "check a company before reaching out" next step now links Saroi's "Check a company is real" job
+  (check-company-real) instead of company-traction, which answers whether it is growing.
+
 ## 0.5.0 — 2026-12-04
 - Several people per company: `decider_role` (who signs), `champion_role` (who feels the problem and pushes for
   it) and `user_role` (who uses it). Lists that still have `contact_role` load as the decider.
