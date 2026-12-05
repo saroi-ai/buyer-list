@@ -1,38 +1,57 @@
 # buyer-list
 
-A Claude Code skill that finds who could buy your idea, product or service.
+A free Claude Code skill that finds who could buy your idea, product or service, and who to contact first.
 
-**Start:** install it, open a new Claude Code session, type `/buyer-list`, and give it your idea.
+**Start:** install it, open a new Claude Code session, type `/buyer-list`, and describe your idea.
 
-- **First look in about 5 minutes:** rivals and what they charge, where buyers talk, one finding worth
-  knowing now.
-- **It searches with your own Claude.** Sub-agents find 200+ real companies from at least four kinds of
-  sources, each judged fit / maybe / no with a reason, a link and its size (stated or estimated, with what
-  the estimate rests on). If you'd rather spend a ChatGPT, Gemini or Claude.ai account, it writes a Deep
-  Research brief to paste there instead.
-- **For the groups you pick, a second look:** who decides, who pushes for it and who uses it; the latest
-  buying signal (hiring, funding, a new leader, a public post) with a date; and what they use today.
-- **It checks what comes back.** It refuses a short or padded list, duplicates, or a fit with no link,
-  then opens 10 random fits itself to confirm them.
-- **It groups the fits** by industry, niche and size, and answers the decision you named, with the reason.
-- **It says who to contact first**: the fits showing a buying signal right now.
-- **You keep the lead list** as a CSV.
+## How it works
 
-Then [`/buyer-panel`](https://github.com/saroi-ai/buyer-panel) tests your offer on simulated buyers from those groups, and
-[Saroi Jobs](https://www.saroi.ai/jobs?from=buyer-list) takes the next step per company: the buyer's work
-email, whether a company is real and growing, or how a rival gets customers.
+1. **You describe your idea** in a sentence or two: what it is, who you think it's for, and what you want to
+   decide (for example, who to email first).
+2. **It looks at your competitors** and what they charge. About 5 minutes.
+3. **It finds about 200 companies** that could buy it, searching rivals' customer pages, job posts,
+   directories and forums.
+4. **It judges each company** fit, maybe or no, with a reason and a link to the page that shows it.
+5. **It double-checks 10 at random** by opening their websites, so the list isn't made up.
+6. **It sorts them into groups**, like "marketing agencies" or "software companies", with size.
+7. **You pick the groups you can reach.**
+8. **It digs deeper on the best companies in those groups:** who decides, who would push for it, whether
+   something happened recently that makes them likely to buy (new funding, a new hire, a launch), and what
+   they use today.
+9. **It tells you who to email first and why.** You keep the full list as a CSV.
+
+Step 3 runs on your own Claude. If you'd rather use ChatGPT, Gemini or Claude.ai Deep Research, it writes
+the search instructions for you to paste there instead.
+
+## What you get
+
+- In the chat: each step as it happens, then the answer and who to email first.
+- `buyer-list/companies.csv`: the lead list. One row per company: fit, reason, link, size, who decides, who
+  pushes for it, who uses it, the latest buying signal with its date, and what they use today.
+- `buyer-list/check.md` and `buyer-list/clusters.md`: the list check and the groups, as text tables.
 
 ## Example
 
-Our own test: who would buy a one-off competitor report. Deep research returned 223 companies (129 fit), the
-spot check confirmed the fits it could read, and the list grouped into 16 buyer groups. The top four:
+Our own test: who would buy a one-off competitor report. It found 223 companies (129 good fits) in 14 groups.
+Two of them:
 
-| buyer group | companies | fit | who decides |
+| buyer group | companies | good fits | who decides |
 |---|---|---|---|
-| Sales, GTM and marketing software | 27 | 21 | Head of Product Marketing or Growth |
-| Dev tools and AI infrastructure | 29 | 20 | Head of Growth or VP Marketing |
-| Fintech for businesses | 22 | 13 | Head of Marketing |
-| B2B paid-media and growth agencies | 19 | 12 | Head of Paid Media |
+| Sales, GTM and marketing software | 27 | 21 | Head of Growth |
+| B2B paid-media and growth agencies | 19 | 12 | Founder |
+
+Its answer: email growth agencies and newly funded software companies first. 12 of 13 agencies checked do
+competitor research for every new client, mostly by hand. Skip companies that already pay for a tracking tool
+like Crayon or Klue.
+
+## Next steps on Saroi Jobs
+
+The list gives you companies and roles. [Saroi Jobs](https://www.saroi.ai/jobs?from=buyer-list) does the
+next step for the companies you pick, priced before it runs, with a link on every fact:
+
+- [Find the buyer's work email](https://www.saroi.ai/jobs/find-work-email?from=buyer-list)
+- [Check a company is real and growing](https://www.saroi.ai/jobs/company-traction?from=buyer-list) before you reach out
+- [See how a rival gets customers](https://www.saroi.ai/jobs/competitor-report?from=buyer-list)
 
 ## Install
 
@@ -42,18 +61,20 @@ npx skills add saroi-ai/buyer-list
 
 Or without npm: `git clone https://github.com/saroi-ai/buyer-list ~/.claude/skills/buyer-list`
 
-Needs Python 3.9+. Searching itself is heavy: about 1 million tokens for a 200-company list, plus about
-400K for the second look at 30 companies. That's fine on a Max plan; on Pro it offers a 100-company list, or
-a Deep Research brief for ChatGPT, Gemini or Claude.ai that costs your Claude Code session almost nothing.
+Needs Python 3.9+. Searching on your own Claude is heavy: about 1 million tokens for 200 companies, plus about
+400K for the deeper look at 30. Fine on a Max plan. On Pro it offers a 100-company list, or Deep Research
+instructions for ChatGPT, Gemini or Claude.ai, which cost your Claude Code session almost nothing.
 
 ## Quality across versions
 
-Each run writes `buyer-list/run.json` on your machine: skill version, mode, timing, list quality,
-spot-check result and your rating. Nothing is sent anywhere. From the skill's folder, `python3 scripts/buyerlist.py summary <run
-folders>` compares runs by version.
+Each run writes `buyer-list/run.json` on your machine: skill version, timing, list quality, spot-check result
+and your rating. Nothing is sent anywhere. From the skill's folder, `python3 scripts/buyerlist.py summary <run
+folders>` compares runs.
 
 ## Tests
 
 ```bash
 python3 tests/test_buyerlist.py
 ```
+
+Made by [Saroi](https://www.saroi.ai?from=buyer-list). MIT license.
